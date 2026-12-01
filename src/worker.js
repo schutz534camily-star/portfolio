@@ -372,35 +372,6 @@ async function serveHome(req, env, url) {
     html = html.replace(/<meta property="og:image"[^>]*>/, `<meta property="og:image" content="${abs}">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="${abs}">`);
   }
   if (fav) html = html.replace(/<link rel="icon"[^>]*>/, `<link rel="icon" href="/${fav.replace(/^\//, '')}">`);
-  const h = new Headers(res.headers); h.set('accept-ranges', 'bytes');
-  const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
-  if (!rg || (!rg[1] && !rg[2])) { h.set('content-length', String(size)); return new Response(req.method === 'HEAD' ? null : buf, { status: 200, headers: h }); }
-  let start, end = size - 1;
-  if (rg[1] === '') start = Math.max(size - Number(rg[2]), 0); else { start = Number(rg[1]); if (rg[2]) end = Math.min(Number(rg[2]), size - 1); }
-  if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
-  h.set('content-range', `bytes ${start}-${end}/${size}`); h.set('content-length', String(end - start + 1));
-  return new Response(req.method === 'HEAD' ? null : buf.slice(start, end + 1), { status: 206, headers: h });
-}
-
-/* ---------- roteador ---------- */
-const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
-const withSec = (res) => { try { const r = new Response(res.body, res); for (const k in SEC) if (!r.headers.has(k)) r.headers.set(k, SEC[k]); return r; } catch { return res; } };
-
-export default {
-  async fetch(req, env) { return withSec(await handle(req, env)); }
-};
-
-/* página inicial: injeta a imagem escolhida no admin como pré-visualização do link (crawlers não executam JS) */
-async function serveHome(req, env, url) {
-  const res = await env.ASSETS.fetch(req);
-  const ct = res.headers.get('content-type') || '';
-  if (!res.ok || !ct.includes('text/html')) return res;
-  let og = '';
-  try { og = (await loadContent(env)).settings.ogImage || ''; } catch (e) {}
-  if (!og || !okSrc(og)) return res;
-  const abs = url.origin + '/' + og.replace(/^\//, '');
-  const meta = `<meta property="og:image" content="${abs}">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="${abs}">`;
-  const html = (await res.text()).replace(/<meta property="og:image"[^>]*>/, meta);
   const h = new Headers(res.headers); h.delete('content-length'); h.delete('etag'); h.set('cache-control', 'no-cache');
   return new Response(req.method === 'HEAD' ? null : html, { status: 200, headers: h });
 }
