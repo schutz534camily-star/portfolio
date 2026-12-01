@@ -318,6 +318,7 @@ function applySettings(){
   const st = SETTINGS;
   $('#hero-t').innerHTML = `${esc(st.heroA||'')} <span class="mov">${esc(st.heroB||'')}</span><span class="ponto">${esc(st.heroC||'')}</span>`;
   document.title = st.tabTitle || 'Portfólio';
+  { const ic = document.querySelector('link[rel="icon"]'); if (ic && st.favicon) { ic.removeAttribute('type'); ic.href = st.favicon; } }
   const img = st.bg || 'fundo.jpg';
   document.documentElement.style.setProperty('--foto', `linear-gradient(rgba(var(--veil),.80),rgba(var(--veil),.80)),url(${img}) center 25%/cover no-repeat`);
   applyTheme(st.theme || {});
