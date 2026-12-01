@@ -181,7 +181,7 @@ function cleanFooter(arr) {
 
 /* ---------- ajustes do site ---------- */
 const DEFAULT_ABOUT = { label: 'Sobre mim', title: 'Sobre mim', blocks: [], photo: '', ratio: '4/5', shape: 'soft', size: 34, h: 'left', v: 'top', width: 100, align: 'center', bg: '#6F0085', alpha: 55 };
-const DEFAULT_SETTINGS = { bg: '', heroA: 'Ideias em', heroB: 'movimento', heroC: '.', tabTitle: 'Portfólio de Design e Vídeo', theme: {}, about: DEFAULT_ABOUT };
+const DEFAULT_SETTINGS = { bg: '', ogImage: '', heroA: 'Ideias em', heroB: 'movimento', heroC: '.', tabTitle: 'Portfólio de Design e Vídeo', theme: {}, about: DEFAULT_ABOUT };
 /* aparência: só chaves conhecidas; cores em #RRGGBB; fontes "g:Nome|400;700" (Google) ou "s:Nome" (do sistema) */
 const THEME_COLORS = new Set(['c_veil', 'c_cardbg', 'c_line', 'c_ink', 'c_muted', 'c_accent', 'c_detail', 'c_hero', 'c_mov', 'c_dot', 'c_sec', 'c_card', 'c_kind', 'c_lead', 'c_ig', 'c_chip', 'c_sub', 'c_blk', 'c_cap', 'c_nav', 'c_foot', 'c_f1', 'c_f2', 'c_g1', 'c_g2', 'c_abbtn', 'c_abt', 'c_abs', 'c_abx']);
 const THEME_FONTS = new Set(['f_body', 'f_display', 'f_hero', 'f_sec', 'f_card', 'f_kind', 'f_lead', 'f_ig', 'f_chip', 'f_sub', 'f_blk', 'f_cap', 'f_nav', 'f_foot', 'f_abbtn', 'f_abt', 'f_abs', 'f_abx']);
@@ -219,7 +219,9 @@ function cleanSettings(o) {
   if (!o || typeof o !== 'object') throw new Error('ajustes inválidos');
   const bg = typeof o.bg === 'string' ? o.bg : '';
   if (bg && !okSrc(bg)) throw new Error('imagem de fundo inválida');
-  return { bg, heroA: str(o.heroA, 60), heroB: str(o.heroB, 40), heroC: str(o.heroC, 10), tabTitle: str(o.tabTitle, 80), theme: cleanTheme(o.theme), about: cleanAbout(o.about) };
+  const ogImage = typeof o.ogImage === 'string' ? o.ogImage : '';
+  if (ogImage && !okSrc(ogImage)) throw new Error('imagem de pré-visualização inválida');
+  return { bg, ogImage, heroA: str(o.heroA, 60), heroB: str(o.heroB, 40), heroC: str(o.heroC, 10), tabTitle: str(o.tabTitle, 80), theme: cleanTheme(o.theme), about: cleanAbout(o.about) };
 }
 
 /* ---------- conteúdo ---------- */
@@ -353,6 +355,21 @@ export default {
   async fetch(req, env) { return withSec(await handle(req, env)); }
 };
 
+/* página inicial: injeta a imagem escolhida no admin como pré-visualização do link (crawlers não executam JS) */
+async function serveHome(req, env, url) {
+  const res = await env.ASSETS.fetch(req);
+  const ct = res.headers.get('content-type') || '';
+  if (!res.ok || !ct.includes('text/html')) return res;
+  let og = '';
+  try { og = (await loadContent(env)).settings.ogImage || ''; } catch (e) {}
+  if (!og || !okSrc(og)) return res;
+  const abs = url.origin + '/' + og.replace(/^\//, '');
+  const meta = `<meta property="og:image" content="${abs}">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="${abs}">`;
+  const html = (await res.text()).replace(/<meta property="og:image"[^>]*>/, meta);
+  const h = new Headers(res.headers); h.delete('content-length'); h.delete('etag'); h.set('cache-control', 'no-cache');
+  return new Response(req.method === 'HEAD' ? null : html, { status: 200, headers: h });
+}
+
 const handle = async (req, env) => {
   {
     const url = new URL(req.url);
@@ -366,6 +383,7 @@ const handle = async (req, env) => {
       }
       if (path === '/seed.json') return new Response('Não encontrado', { status: 404 });
       if (path.startsWith('/videos/') && req.headers.get('range')) return serveStaticRange(req, env);
+      if ((path === '/' || path === '/index.html') && (req.method === 'GET' || req.method === 'HEAD')) return serveHome(req, env, url);
       if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
 
       const ip = req.headers.get('cf-connecting-ip') || 'local';
@@ -476,8 +494,9 @@ const handle = async (req, env) => {
       if (path === '/api/settings' && method === 'PUT') {
         const body = await req.json().catch(() => ({}));
         // quem não mandar "tema" ou "sobre mim" não apaga o que já está salvo
-        if (body.settings && typeof body.settings === 'object' && (body.settings.theme === undefined || body.settings.about === undefined)) {
+        if (body.settings && typeof body.settings === 'object' && (body.settings.theme === undefined || body.settings.about === undefined || body.settings.ogImage === undefined)) {
           const cur = (await loadContent(env)).settings;
+          if (body.settings.ogImage === undefined) body.settings.ogImage = cur.ogImage;
           if (body.settings.theme === undefined) body.settings.theme = cur.theme;
           if (body.settings.about === undefined) body.settings.about = cur.about;
         }
