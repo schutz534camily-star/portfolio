@@ -239,7 +239,7 @@ async function reload() {
 function allMediaInUse() {
   const used = new Set(); const add = v => mediaOf(v).forEach(x => used.add(x));
   const addW = w => { add(w.src); add(w.poster); (w.images || []).forEach(add); };
-  add(PF.settings.bg); add((PF.settings.about || {}).photo);
+  add(PF.settings.bg); add(PF.settings.ogImage); add(PF.settings.favicon); add((PF.settings.about || {}).photo);
   for (const c of PF.clients) { add(c.cover); (c.works || []).forEach(addW); for (const k of c.children || []) (k.works || []).forEach(addW); }
   return used;
 }
@@ -289,6 +289,11 @@ function modal({ title, message, fields = [], ok = 'Salvar', danger = false, can
         const adj = mkBtn('✂ Ajustar recorte'); adj.hidden = !f.value;
         const rm = mkBtn('Remover', 'danger'); rm.hidden = !f.value;
         const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
+        const lib = mkBtn('🗂 Já enviadas');
+        lib.onclick = async () => {
+          const [p] = (await mediaPicker({ kind: 'image', single: true, title: 'Fotos que já estão no site', okLabel: 'Usar esta foto' })) || []; if (!p) return;
+          el.state = { file: null, src: p.src, remove: false }; prev.src = p.src; shown();
+        };
         el.state = { file: null, remove: false };
         const shown = () => { prev.hidden = false; rm.hidden = false; adj.hidden = false; pick.textContent = 'Trocar foto'; };
         pick.onclick = () => file.click();
@@ -304,7 +309,7 @@ function modal({ title, message, fields = [], ok = 'Salvar', danger = false, can
           el.state = { file: new File([r.blob], 'capa.jpg', { type: r.type }), remove: false }; prev.src = URL.createObjectURL(r.blob);
         };
         rm.onclick = () => { el.state = { file: null, remove: true }; prev.hidden = true; rm.hidden = true; adj.hidden = true; pick.textContent = 'Escolher foto'; };
-        el.append(prev, pick, adj, rm, file);
+        el.append(prev, pick, lib, adj, rm, file);
       }
       else { el = document.createElement('input'); el.type = f.type || 'text'; el.value = f.value || ''; if (f.placeholder) el.placeholder = f.placeholder; if (f.max) el.maxLength = f.max; }
       inputs[f.key] = el; box.append(mkLabel(f.label, f.hint, el));
@@ -773,49 +778,86 @@ const igClean = v => v.replace(/^@/, '').replace(/^https?:\/\/(www\.)?instagram\
 const findItem = id => { const h = PF.lookup(id); return h ? (h.k || h.c) : null; };
 const parentList = id => { const h = PF.lookup(id); if (!h) return null; return h.k ? { list: h.c.children, parent: h.c } : { list: PF.clients, parent: null }; };
 
-/* ---------- fotos que já estão no portfólio ---------- */
-function portfolioPhotos() {
+/* ---------- fotos e vídeos que já estão no site ---------- */
+const STATIC_VIDEO = /\.(mp4|webm|mov|m4v)$/i;
+async function mediaGroups(kind) {
   const seen = new Set(), groups = [];
-  const add = (g, src) => { if (src && !seen.has(src) && !/\.(mp4|webm|mov|m4v)$/i.test(src)) { seen.add(src); g.photos.push(src); } };
+  const mk = name => ({ name, items: [] });
+  const add = (g, src, video) => { if (!src || seen.has(src) || (kind === 'image' && video)) return; seen.add(src); g.items.push({ src, video: !!video }); };
   for (const c of PF.clients) {
     for (const it of [c, ...(c.children || [])]) {
-      const g = { name: (it === c ? c.name : (c.name ? c.name + ' › ' : '') + it.name) || 'Sem nome', photos: [] };
-      if (it === c) add(g, c.cover);
-      for (const w of it.works || []) { if (w.canva) continue; if (w.t === 'carousel') (w.images || []).forEach((u, k) => { if (!(w.kinds && w.kinds[k] === 'v')) add(g, u); }); else if (w.t !== 'video') add(g, w.src); }
-      if (g.photos.length) groups.push(g);
+      const g = mk((it === c ? c.name : (c.name ? c.name + ' › ' : '') + it.name) || 'Sem nome');
+      if (it === c) add(g, c.cover, false);
+      for (const w of it.works || []) {
+        if (w.canva) continue;
+        if (w.t === 'carousel') (w.images || []).forEach((u, k) => add(g, u, !!(w.kinds && w.kinds[k] === 'v')));
+        else add(g, w.src, w.t === 'video' || STATIC_VIDEO.test(w.src || ''));
+      }
+      if (g.items.length) groups.push(g);
     }
   }
+  const st = mk('Ajustes do site (fundo, Sobre mim, ícone…)');
+  [PF.settings.bg, PF.settings.ogImage, PF.settings.favicon, (PF.settings.about || {}).photo].forEach(u => add(st, u, false));
+  if (st.items.length) groups.push(st);
+  try {
+    const un = mk('Enviados que não estão em nenhum lugar');
+    for (const f of (await api('GET', '/api/media')).files) if (f.done) add(un, '/media/' + f.id, f.type.startsWith('video/'));
+    if (un.items.length) groups.push(un);
+  } catch (e) {}
   return groups;
 }
-function photoPicker(taken) {
-  return new Promise(resolve => {
+/* escolhe arquivos que já foram enviados ao site -> [{ src, video }] (ou null) */
+function mediaPicker({ kind = 'any', single = false, taken = new Set(), title = 'Já enviados ao site', intro = '', okLabel = 'Usar' } = {}) {
+  return new Promise(async resolve => {
     const sh = shell('wide'); const box = sh.box; const chosen = [];
-    const h = document.createElement('h3'); h.textContent = 'Fotos que já estão no portfólio'; box.append(h);
-    const p0 = document.createElement('p'); p0.className = 'msg'; p0.textContent = 'Clique nas fotos que quer colocar no carrossel. A ordem em que você clica é a ordem no carrossel. A foto original continua onde está.'; box.append(p0);
-    const groups = portfolioPhotos();
-    if (!groups.length) { const e = document.createElement('p'); e.className = 'msg'; e.textContent = 'Ainda não há fotos no portfólio.'; box.append(e); }
-    const ok = mkBtn('Adicionar', 'primary', null, 'submit'); const count = () => { ok.textContent = chosen.length ? `Adicionar ${chosen.length} foto${chosen.length > 1 ? 's' : ''}` : 'Adicionar'; ok.disabled = !chosen.length; };
-    for (const g of groups) {
-      const t = document.createElement('div'); t.className = 'crop-hint'; t.style.textAlign = 'left'; t.style.marginTop = '16px'; t.style.fontWeight = '600'; t.textContent = g.name; box.append(t);
-      const grid = document.createElement('div'); grid.className = 'slides';
-      for (const src of g.photos) {
-        const el = document.createElement('div'); el.className = 'slide'; const im = document.createElement('div'); im.className = 'im'; im.style.aspectRatio = '1/1'; im.style.cursor = 'pointer';
-        const img = document.createElement('img'); img.src = src; img.loading = 'lazy'; const num = document.createElement('em'); num.hidden = true; im.append(img, num);
-        if (taken.has(src)) { im.style.opacity = '.35'; im.style.cursor = 'not-allowed'; im.title = 'Já está neste carrossel'; }
-        else im.onclick = () => {
-          const k = chosen.indexOf(src);
-          if (k >= 0) chosen.splice(k, 1); else chosen.push(src);
-          box.querySelectorAll('.slide .im').forEach(x => { const i2 = chosen.indexOf(x.firstChild.getAttribute('src')); x.parentNode.classList.toggle('sel', i2 >= 0); x.lastChild.hidden = i2 < 0; x.lastChild.textContent = i2 + 1; });
-          count();
-        };
-        el.append(im); grid.append(el);
-      }
-      box.append(grid);
-    }
+    const h = document.createElement('h3'); h.textContent = title; box.append(h);
+    const p0 = document.createElement('p'); p0.className = 'msg'; p0.textContent = intro || (single ? 'Clique no arquivo que quer usar. O original continua onde está, sem duplicar.' : 'Clique nos que quer usar; a ordem dos cliques é a ordem final. Os originais continuam onde estão, sem duplicar.'); box.append(p0);
+    const holder = document.createElement('div'); holder.className = 'msg'; holder.textContent = 'Carregando…'; box.append(holder);
+    const ok = mkBtn(okLabel, 'primary', null, 'submit');
+    const count = () => { ok.textContent = !single && chosen.length ? `${okLabel} (${chosen.length})` : okLabel; ok.disabled = !chosen.length; };
     const done = v => { sh.close(); resolve(v); };
     sh.ent.cancel = () => done(null);
     box.append(row(mkBtn('Cancelar', '', () => done(null)), ok)); count();
-    box.onsubmit = e => { e.preventDefault(); done(chosen); };
+    box.onsubmit = e => { e.preventDefault(); done(chosen.length ? chosen.slice() : null); };
+    const groups = await mediaGroups(kind);
+    holder.remove();
+    if (!groups.length) { const e = document.createElement('p'); e.className = 'msg'; e.textContent = 'Ainda não há arquivos enviados.'; box.insertBefore(e, box.lastChild); return; }
+    const anchor = box.lastChild;
+    const refresh = () => box.querySelectorAll('.slide .im').forEach(x => { const i2 = chosen.findIndex(c => c.src === x.dataset.src); x.parentNode.classList.toggle('sel', i2 >= 0); x.lastChild.hidden = i2 < 0 || single; x.lastChild.textContent = i2 + 1; });
+    for (const g of groups) {
+      const t = document.createElement('div'); t.className = 'crop-hint'; t.style.cssText = 'text-align:left;margin-top:16px;font-weight:600'; t.textContent = g.name; box.insertBefore(t, anchor);
+      const grid = document.createElement('div'); grid.className = 'slides';
+      for (const m of g.items) {
+        const el = document.createElement('div'); el.className = 'slide'; const im = document.createElement('div'); im.className = 'im'; im.style.cssText = 'aspect-ratio:1/1;cursor:pointer'; im.dataset.src = m.src;
+        let th;
+        if (m.video) { th = document.createElement('video'); th.muted = true; th.preload = 'metadata'; th.src = m.src + '#t=0.1'; th.style.objectFit = 'cover'; }
+        else { th = document.createElement('img'); th.src = m.src; th.loading = 'lazy'; }
+        const tag = document.createElement('span'); tag.textContent = '▶'; tag.hidden = !m.video; tag.style.cssText = 'position:absolute;right:6px;bottom:4px;font-size:.8rem;text-shadow:0 0 4px #000';
+        const num = document.createElement('em'); num.hidden = true; im.append(th, tag, num);
+        if (taken.has(m.src)) { im.style.opacity = '.35'; im.style.cursor = 'not-allowed'; im.title = 'Já está aqui'; }
+        else im.onclick = () => {
+          const k = chosen.findIndex(c => c.src === m.src);
+          if (single) { chosen.length = 0; if (k < 0) chosen.push(m); }
+          else if (k >= 0) chosen.splice(k, 1); else chosen.push(m);
+          refresh(); count();
+        };
+        el.append(im); grid.append(el);
+      }
+      box.insertBefore(grid, anchor);
+    }
+  });
+}
+/* proporção real de um arquivo já enviado */
+function probeRatio(src, video) {
+  if (!video) return loadImg(src).then(i => exactRatio(i.naturalWidth, i.naturalHeight));
+  return new Promise(res => { const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = () => res(v.videoWidth ? exactRatio(v.videoWidth, v.videoHeight) : '16/9'); v.onerror = () => res('16/9'); v.src = src; });
+}
+function askSource(title) {
+  return new Promise(resolve => {
+    const sh = shell(); const box = sh.box; const done = v => { sh.close(); resolve(v); }; sh.ent.cancel = () => done(null);
+    const h = document.createElement('h3'); h.textContent = title; box.append(h);
+    const p = document.createElement('p'); p.className = 'msg'; p.textContent = 'De onde vem o novo arquivo?'; box.append(p);
+    box.append(row(mkBtn('💻 Do meu computador', 'primary', () => done('pc')), mkBtn('🗂 Já enviados ao site', '', () => done('lib')), mkBtn('Cancelar', '', () => done(null))));
   });
 }
 
@@ -835,7 +877,7 @@ function carouselEditor(work) {
     if (![...sel.options].some(o => o.value === ratio)) { const o = document.createElement('option'); o.value = ratio; o.textContent = ratio.replace('/', ':'); o.selected = true; sel.prepend(o); }
     box.append(mkLabel('Formato das fotos do carrossel', 'Todas as fotos usam o mesmo formato (como no Instagram). O mais comum é 4:5 ou quadrado.', sel));
     const addBtn = mkBtn('+ Adicionar fotos e vídeos do computador', 'primary');
-    const libBtn = mkBtn('Usar fotos que já estão no portfólio');
+    const libBtn = mkBtn('🗂 Usar fotos ou vídeos já enviados ao site');
     const bar = document.createElement('div'); bar.style.cssText = 'margin-top:14px;display:flex;gap:10px;flex-wrap:wrap'; bar.append(addBtn, libBtn); box.append(bar);
     const list = document.createElement('div'); list.className = 'slides'; box.append(list);
     const vwrap = document.createElement('div'); box.append(vwrap);
@@ -900,10 +942,10 @@ function carouselEditor(work) {
     };
 
     libBtn.onclick = async () => {
-      const picked = await photoPicker(new Set(slides.map(s => s.src).filter(Boolean))); if (!picked || !picked.length) return;
-      for (const src of picked) {
-        const s = { id: ++uid, src, url: src, file: null, blob: null, gif: false, recrop: false };
-        try { const im = await loadImg(src); s.recrop = Math.abs(Math.log((im.naturalWidth / im.naturalHeight) / ratioNum(ratio))) > .03; } catch (e) {}
+      const picked = await mediaPicker({ kind: 'any', taken: new Set(slides.map(s => s.src).filter(Boolean)), title: 'Fotos e vídeos já enviados ao site', okLabel: 'Adicionar ao carrossel' }); if (!picked || !picked.length) return;
+      for (const m of picked) {
+        const s = { id: ++uid, src: m.src, url: m.src, file: null, blob: null, gif: false, recrop: false, video: m.video };
+        if (!m.video) { try { const im = await loadImg(m.src); s.recrop = Math.abs(Math.log((im.naturalWidth / im.naturalHeight) / ratioNum(ratio))) > .03; } catch (e) {} }
         slides.push(s);
       }
       draw();
@@ -1180,9 +1222,11 @@ function aboutEditor(current) {
     const cropOpts = () => d.shape === 'round' ? { ratio: '1/1', fixed: true } : { ratio: d.ratio, ratios: RATIOS };
     const setPhoto = r => { file = new File([r.blob], 'sobre-mim.jpg', { type: r.type }); d.photo = URL.createObjectURL(r.blob); if (d.shape !== 'round' && r.ratio) { d.ratio = r.ratio; ratioSel.value = r.ratio; } syncPhoto(); redraw(); };
     pick.onclick = async () => { const [f] = await pickFiles('image/*', false); if (!f) return; try { const r = await cropFile(f, { ...cropOpts(), kind: 'tile', title: 'Recortar a foto do Sobre mim' }); if (r) setPhoto(r); } catch (e) { toast(e.message, 'bad'); } };
+    const libp = mkBtn('🗂 Já enviadas');
+    libp.onclick = async () => { const [m] = (await mediaPicker({ kind: 'image', single: true, title: 'Fotos que já estão no site', okLabel: 'Usar esta foto' })) || []; if (!m) return; file = null; d.photo = m.src; syncPhoto(); redraw(); };
     adj.onclick = async () => { const r = await cropDialog({ source: d.photo, ...cropOpts(), kind: 'tile', title: 'Ajustar o recorte' }); if (r) setPhoto(r); };
     rmv.onclick = () => { d.photo = ''; file = null; syncPhoto(); redraw(); };
-    ph.append(pimg, pick, adj, rmv); g2.append(ph);
+    ph.append(pimg, pick, libp, adj, rmv); g2.append(ph);
     const two2 = document.createElement('div'); two2.className = 'ab-two';
     const shapeSel = sel(SHAPES, d.shape, v => { d.shape = v; ratioSel.disabled = v === 'round'; });
     const ratioSel = sel(RATIOS, d.ratio, v => { d.ratio = v; });
@@ -1290,6 +1334,7 @@ const infoFields = (it, top) => [
 async function applyCover(it, v) {
   if (v.remove) { const old = mediaOf(it.cover); delete it.cover; return old; }
   if (v.file) { const up = await upload(v.file); const old = mediaOf(it.cover); it.cover = up.src; return old; }
+  if (v.src) { const old = mediaOf(it.cover); it.cover = v.src; return old; }
   return [];
 }
 
@@ -1364,6 +1409,16 @@ const actions = {
       enqueue(() => runJob(j));
     }
   },
+  async 'add-lib'(id, _i, _d, g) {
+    const it = findItem(id); if (!it) return;
+    it.works = it.works || [];
+    const picked = await mediaPicker({ kind: 'any', taken: new Set(it.works.map(w => w.src).filter(Boolean)), title: 'Fotos e vídeos já enviados ao site', okLabel: 'Adicionar' }); if (!picked || !picked.length) return;
+    for (const m of picked) {
+      let r = '4/5'; try { r = await probeRatio(m.src, m.video); } catch (e) {}
+      it.works.push({ t: m.video ? 'video' : 'design', title: '', r, src: m.src, ...(m.video ? {} : { fit: 'contain' }), ...(g ? { g } : {}) });
+    }
+    PF.refresh(); await save(); toast(picked.length === 1 ? 'Arquivo adicionado ✓' : picked.length + ' arquivos adicionados ✓', 'ok', 1800);
+  },
   async 'add-carousel'(id, _i, _d, g) {
     const it = findItem(id); if (!it) return;
     const r = await carouselEditor(null); if (!r) return;
@@ -1416,12 +1471,13 @@ const actions = {
     const next = { bg: st.bg || '', ogImage: st.ogImage || '', favicon: st.favicon || '', heroA: v.heroA, heroB: v.heroB, heroC: v.heroC, tabTitle: v.tabTitle, theme: st.theme || {}, about: st.about };
     const old = [];
     try {
-      if (v.bg.remove) { old.push(...mediaOf(st.bg)); next.bg = ''; }
-      else if (v.bg.file) { const up = await upload(v.bg.file); old.push(...mediaOf(st.bg)); next.bg = up.src; }
-      if (v.favicon.remove) { old.push(...mediaOf(st.favicon)); next.favicon = ''; }
-      else if (v.favicon.file) { const up = await upload(v.favicon.file); old.push(...mediaOf(st.favicon)); next.favicon = up.src; }
-      if (v.ogImage.remove) { old.push(...mediaOf(st.ogImage)); next.ogImage = ''; }
-      else if (v.ogImage.file) { const up = await upload(v.ogImage.file); old.push(...mediaOf(st.ogImage)); next.ogImage = up.src; }
+      const pick = async (x, cur) => {
+        if (x.remove) { old.push(...mediaOf(cur)); return ''; }
+        if (x.file) { const up = await upload(x.file); old.push(...mediaOf(cur)); return up.src; }
+        if (x.src) { old.push(...mediaOf(cur)); return x.src; }
+        return cur || '';
+      };
+      next.bg = await pick(v.bg, st.bg); next.favicon = await pick(v.favicon, st.favicon); next.ogImage = await pick(v.ogImage, st.ogImage);
     } catch (e) { return; }
     try { const d = await api('PUT', '/api/settings', { settings: next }); PF.settings = d.settings; PF.refresh(); toast('Ajustes salvos ✓', 'ok', 1800); dropMedia(old); } catch (e) { toast(e.message, 'bad', 6000); }
   },
@@ -1484,6 +1540,17 @@ const actions = {
   },
   async 'replace-work'(id, i) {
     const it = findItem(id); const w = it && it.works[i]; if (!w) return;
+    const how = await askSource('Trocar arquivo'); if (!how) return;
+    if (how === 'lib') {
+      const [m] = (await mediaPicker({ kind: 'any', single: true, taken: new Set([w.src]), title: 'Trocar por um arquivo já enviado', okLabel: 'Usar este' })) || []; if (!m) return;
+      try {
+        const old = [...mediaOf(w.src), ...mediaOf(w.poster)]; let r = w.r || '4/5'; try { r = await probeRatio(m.src, m.video); } catch (e) {}
+        const cur = findItem(id); const w2 = cur && cur.works[i]; if (!w2) throw new Error('Não achei o trabalho para trocar. Atualize a página e tente de novo.');
+        w2.src = m.src; w2.t = m.video ? 'video' : 'design'; w2.r = r; if (m.video) delete w2.fit; else w2.fit = 'contain'; delete w2.canva; delete w2.poster; delete w2.posterT;
+        PF.refresh(); await save(); dropMedia(old);
+      } catch (e) { if (!e.shown && !(e instanceof ApiError)) toast(e.message || 'Erro ao trocar.', 'bad', 7000); }
+      return;
+    }
     const [f] = await pickFiles(VIDEO_ACCEPT, false); if (!f) return;
     try {
       let pre = null;
@@ -1644,13 +1711,14 @@ window.PF_ADMIN = {
   newCard: () => `<li class="pf-a"><button type="button" class="pf-newcard" data-act="new-client"><b>+</b>Novo cliente</button></li>`,
   head: (item, isSub) => `<div class="pf-a pf-head">
     ${btn('add-files', '+ Foto ou vídeo', item.id, '', 'primary')}
+    ${btn('add-lib', '🗂 Já enviados', item.id, 'title="Usar fotos e vídeos que já estão no site"')}
     ${btn('add-carousel', '+ Carrossel', item.id)}
     ${btn('add-canva', '+ Link do Canva', item.id)}
     ${btn('new-sec', '+ Nova categoria', item.id)}
     ${isSub ? '' : btn('new-sub', '+ Novo projeto (galeria)', item.id)}
     ${btn('edit-item', '✎ Editar informações', item.id)}
     ${btn('del-item', '🗑 Excluir', item.id, '', 'danger')}</div>`,
-  sec: (item, key, custom) => `<div class="pf-a pf-sec">${btn('rename-sec', '✎ Renomear', item.id, `data-g="${esc(key)}"`)}${btn('size-all', '↔ Tamanho de todos', item.id, `data-g="${esc(key)}" title="Definir o mesmo tamanho para todos desta categoria"`)}${custom ? btn('add-files', '+ Foto ou vídeo', item.id, `data-g="${esc(key)}"`) + btn('add-carousel', '+ Carrossel', item.id, `data-g="${esc(key)}"`) + btn('add-canva', '+ Link do Canva', item.id, `data-g="${esc(key)}"`) + btn('del-sec', '🗑 Apagar categoria', item.id, `data-g="${esc(key)}"`, 'danger') : ''}</div>`,
+  sec: (item, key, custom) => `<div class="pf-a pf-sec">${btn('rename-sec', '✎ Renomear', item.id, `data-g="${esc(key)}"`)}${btn('size-all', '↔ Tamanho de todos', item.id, `data-g="${esc(key)}" title="Definir o mesmo tamanho para todos desta categoria"`)}${custom ? btn('add-files', '+ Foto ou vídeo', item.id, `data-g="${esc(key)}"`) + btn('add-lib', '🗂 Já enviados', item.id, `data-g="${esc(key)}" title="Usar fotos e vídeos que já estão no site"`) + btn('add-carousel', '+ Carrossel', item.id, `data-g="${esc(key)}"`) + btn('add-canva', '+ Link do Canva', item.id, `data-g="${esc(key)}"`) + btn('del-sec', '🗑 Apagar categoria', item.id, `data-g="${esc(key)}"`, 'danger') : ''}</div>`,
   lay: (item, key) => {
     const rows = PF.layout(item), r = rows.findIndex(x => x.includes(key)); if (r < 0) return '';
     const row = rows[r], pair = row.length === 2, g = `data-g="${esc(key)}"`;
