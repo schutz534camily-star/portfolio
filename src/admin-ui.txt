@@ -1234,7 +1234,7 @@ const mb = n => (n / 1048576).toFixed(n < 1048576 * 10 ? 1 : 0) + ' MB';
 function whereUsed() {
   const m = new Map(); const add = (v, label) => mediaOf(v).forEach(id => { if (!m.has(id)) m.set(id, label); });
   const addW = (w, l) => { add(w.src, l); add(w.poster, l + ' (capa do vídeo)'); (w.images || []).forEach(i => add(i, l)); };
-  add(PF.settings.bg, 'Fundo do site'); add((PF.settings.about || {}).photo, 'Sobre mim');
+  add(PF.settings.bg, 'Fundo do site'); add(PF.settings.ogImage, 'Pré-visualização do link'); add((PF.settings.about || {}).photo, 'Sobre mim');
   for (const c of PF.clients) { add(c.cover, c.name + ' (capa)'); (c.works || []).forEach(w => addW(w, c.name)); for (const k of c.children || []) (k.works || []).forEach(w => addW(w, c.name + ' › ' + k.name)); }
   return m;
 }
@@ -1410,12 +1410,15 @@ const actions = {
       { key: 'heroB', label: 'Título do topo — palavra em destaque (roxa)', value: st.heroB, max: 40 },
       { key: 'heroC', label: 'Pontuação no fim do título', hint: 'Ex.: um ponto final. Pode deixar vazio.', value: st.heroC, max: 10 },
       { key: 'tabTitle', label: 'Título da aba do navegador', hint: 'É o nome que aparece na abinha e no Google.', value: st.tabTitle, max: 80 },
-      { key: 'bg', label: 'Imagem de fundo do site', hint: 'Sem escolher nada, usa a foto padrão.', type: 'image', value: st.bg || '', crop: { ratio: '16/9', ratios: [['16/9', 'Computador (16:9)'], ['9/16', 'Celular (9:16)'], ['4/3', '4:3'], ['1/1', 'Quadrado']], kind: 'bg', title: 'Recortar imagem de fundo' } }] }); if (!v) return;
-    const next = { bg: st.bg || '', heroA: v.heroA, heroB: v.heroB, heroC: v.heroC, tabTitle: v.tabTitle, theme: st.theme || {}, about: st.about };
+      { key: 'bg', label: 'Imagem de fundo do site', hint: 'Sem escolher nada, usa a foto padrão.', type: 'image', value: st.bg || '', crop: { ratio: '16/9', ratios: [['16/9', 'Computador (16:9)'], ['9/16', 'Celular (9:16)'], ['4/3', '4:3'], ['1/1', 'Quadrado']], kind: 'bg', title: 'Recortar imagem de fundo' } },
+      { key: 'ogImage', label: 'Imagem de pré-visualização do link', hint: 'Foto que aparece quando o link do site é compartilhado (WhatsApp, Instagram, LinkedIn…). Sem escolher nada, usa a foto padrão. Redes podem demorar a atualizar o cache.', type: 'image', value: st.ogImage || '', crop: { ratio: '191/100', ratios: [['191/100', 'Link (1.91:1)'], ['1/1', 'Quadrado'], ['16/9', '16:9']], kind: 'card', title: 'Recortar imagem de pré-visualização' } }] }); if (!v) return;
+    const next = { bg: st.bg || '', ogImage: st.ogImage || '', heroA: v.heroA, heroB: v.heroB, heroC: v.heroC, tabTitle: v.tabTitle, theme: st.theme || {}, about: st.about };
     const old = [];
     try {
       if (v.bg.remove) { old.push(...mediaOf(st.bg)); next.bg = ''; }
       else if (v.bg.file) { const up = await upload(v.bg.file); old.push(...mediaOf(st.bg)); next.bg = up.src; }
+      if (v.ogImage.remove) { old.push(...mediaOf(st.ogImage)); next.ogImage = ''; }
+      else if (v.ogImage.file) { const up = await upload(v.ogImage.file); old.push(...mediaOf(st.ogImage)); next.ogImage = up.src; }
     } catch (e) { return; }
     try { const d = await api('PUT', '/api/settings', { settings: next }); PF.settings = d.settings; PF.refresh(); toast('Ajustes salvos ✓', 'ok', 1800); dropMedia(old); } catch (e) { toast(e.message, 'bad', 6000); }
   },
