@@ -192,6 +192,7 @@ main.wrap{width:100%;flex:1 0 auto}
 body.pf-preview .tile.empty{display:none}
 .carcover{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:zoom-in}
 .carcover img,.carcover video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.carcover .fit{object-fit:contain;background:rgba(10,0,14,.55)}
 .carbadge{position:absolute;top:10px;left:10px;display:inline-flex;align-items:center;gap:5px;background:rgba(20,0,26,.78);color:var(--ink);border-radius:99px;padding:4px 10px;font-size:.75rem;font-weight:600}
 .lb{position:fixed;inset:0;z-index:70;background:rgba(8,0,12,.92);display:grid;place-items:center;touch-action:pan-y}
 .lb[hidden]{display:none}
@@ -425,7 +426,7 @@ function renderGrid(){
   grid.innerHTML = ORDER.map((c,i) => `
   <li style="--i:${i}" data-cid="${c.id}">
     <button class="card" type="button" data-id="${c.id}" aria-label="Abrir ${esc(c.name||'projeto')}">
-      <div class="thumb" style="--a:${120+i*37}deg;--x:${(i*23)%80+10}%${c.cover?`;background:url(${c.cover}) center/cover no-repeat`:''}">
+      <div class="thumb" style="--a:${120+i*37}deg;--x:${(i*23)%80+10}%${c.cover?(c.cfit==='contain'?`;background:url(${c.cover}) center/contain no-repeat,linear-gradient(var(--a),var(--g1),var(--g2))`:`;background:url(${c.cover}) center/cover no-repeat`):''}">
       </div>
       <div class="cbody">
         ${c.name?`<h3>${esc(c.name)}</h3>`:''}
@@ -455,7 +456,7 @@ function tileHTML(w, i, tag = true){
   let art;
   if(w.t==='carousel'){
     const im = w.images||[];
-    art = im.length ? `<button type="button" class="carcover" data-car="${curItem.works.indexOf(w)}" aria-label="Abrir carrossel">${(w.kinds&&w.kinds[0]==='v')?`<video src="${esc(im[0])}#t=0.1" muted playsinline preload="metadata" tabindex="-1" aria-label="${esc(w.title||'Carrossel')}"></video>`:`<img src="${esc(im[0])}" alt="${esc(w.title||'Carrossel')}" loading="lazy">`}<span class="carbadge"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="6" width="14" height="14" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>${im.length}</span></button>` : `<div class="ph"><span>Carrossel vazio</span></div>`;
+    art = im.length ? `<button type="button" class="carcover" data-car="${curItem.works.indexOf(w)}" aria-label="Abrir carrossel">${(w.kinds&&w.kinds[0]==='v')?`<video${w.fit==='contain'?' class="fit"':''} src="${esc(im[0])}#t=0.1" muted playsinline preload="metadata" tabindex="-1" aria-label="${esc(w.title||'Carrossel')}"></video>`:`<img${w.fit==='contain'?' class="fit"':''} src="${esc(im[0])}" alt="${esc(w.title||'Carrossel')}" loading="lazy">`}<span class="carbadge"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="6" width="14" height="14" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>${im.length}</span></button>` : `<div class="ph"><span>Carrossel vazio</span></div>`;
   } else if(w.canva){
     art = `<a class="ph open" href="${esc(w.canva)}" target="_blank" rel="noopener noreferrer"><span class="play"><svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M2 2l16 9-16 9z" fill="#FFF3FC"/></svg></span><span>Abrir apresentação no Canva ↗</span></a>`;
   } else if(w.src){
