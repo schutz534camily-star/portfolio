@@ -108,6 +108,7 @@ function cleanWork(w) {
     if (!Array.isArray(w.images)) throw new Error('carrossel inválido');
     if (!w.images.every(okSrc)) throw new Error('arquivo inválido no carrossel');
     out.images = w.images;
+    if (w.fit === 'contain') out.fit = 'contain';
     if (Array.isArray(w.kinds) && w.kinds.length === w.images.length && w.kinds.every(k => k === 'i' || k === 'v') && w.kinds.includes('v')) out.kinds = w.kinds;
     return out;
   }
@@ -129,6 +130,7 @@ function cleanItem(c, nested) {
   const ig = str(c.ig, 40);
   if (ig) { if (!/^[A-Za-z0-9._]{1,40}$/.test(ig)) throw new Error('Instagram inválido'); out.ig = ig; }
   if (!nested && c.cover) { if (!SRC_OK.test(c.cover) || c.cover.includes('..')) throw new Error('capa inválida'); out.cover = c.cover; }
+  if (out.cover && c.cfit === 'contain') out.cfit = 'contain';
   const sv = str(c.secV, 60), sd = str(c.secD, 60); if (sv) out.secV = sv; if (sd) out.secD = sd;
   if (Array.isArray(c.layout)) {
     const seenL = new Set(), rows = [];

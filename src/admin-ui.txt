@@ -292,15 +292,15 @@ function modal({ title, message, fields = [], ok = 'Salvar', danger = false, can
         const lib = mkBtn('🗂 Já enviadas');
         lib.onclick = async () => {
           const [p] = (await mediaPicker({ kind: 'image', single: true, title: 'Fotos que já estão no site', okLabel: 'Usar esta foto' })) || []; if (!p) return;
-          el.state = { file: null, src: p.src, remove: false }; prev.src = p.src; shown();
+          el.state = { file: null, src: p.src, orig: true, remove: false }; prev.src = p.src; shown();
         };
         el.state = { file: null, remove: false };
         const shown = () => { prev.hidden = false; rm.hidden = false; adj.hidden = false; pick.textContent = 'Trocar foto'; };
         pick.onclick = () => file.click();
         file.onchange = async () => {
           const fl = file.files[0]; file.value = ''; if (!fl) return;
-          const r = await cropFile(fl, f.crop || { ratio: '16/10', fixed: true, kind: 'card', title: 'Recortar a foto do card' }); if (!r) return;
-          el.state = { file: new File([r.blob], fl.name.replace(/\.[^.]+$/, '') + '.jpg', { type: r.type }), remove: false };
+          const r = await cropFile(fl, f.crop || { ratio: '16/10', fixed: true, skip: true, kind: 'card', title: 'Recortar a foto do card' }); if (!r) return;
+          el.state = { file: new File([r.blob], fl.name.replace(/\.[^.]+$/, '') + (r.type === 'image/png' ? '.png' : r.type === 'image/gif' ? '.gif' : '.jpg'), { type: r.type }), orig: !!r.orig, ratio: r.ratio, remove: false };
           prev.src = URL.createObjectURL(r.blob); shown();
         };
         adj.onclick = async () => {
@@ -759,9 +759,9 @@ function cropDialog({ source, ratio = '1/1', ratios = null, fixed = false, kind 
 /* abre o recorte para um arquivo novo; GIF e "usar sem recortar" seguem o caminho normal */
 async function cropFile(file, opts) {
   if (file.type === 'image/gif') return prepareImage(file);
-  const r = await cropDialog({ ...opts, source: file, allowSkip: !opts.fixed });
+  const r = await cropDialog({ ...opts, source: file, allowSkip: !opts.fixed || !!opts.skip });
   if (!r) return null;
-  if (r.skipped) return prepareImage(file);
+  if (r.skipped) { const pr = await prepareImage(file); pr.orig = true; return pr; }
   return r;   /* pode vir { allNoCrop, ratio } */
 }
 
@@ -868,14 +868,17 @@ function carouselEditor(work) {
     const sh = shell('wide'); const box = sh.box;
     const h = document.createElement('h3'); h.textContent = work ? 'Editar carrossel' : 'Novo carrossel'; box.append(h);
     const p0 = document.createElement('p'); p0.className = 'msg'; p0.textContent = 'Adicione fotos, GIFs e vídeos, arraste (ou use as setas) para mudar a ordem e use ✂ para recortar cada foto. Vídeos aparecem inteiros, sem recorte. Só salva quando você clicar em Salvar carrossel.'; box.append(p0);
-    let ratio = work ? work.r : '4/5', uid = 0, selId = null, ratioChanged = false;
+    let ratio = work ? (work.fit === 'contain' ? 'orig' : work.r) : '4/5', uid = 0, selId = null, ratioChanged = false;
+    const isOrig = () => ratio === 'orig', boxR = () => isOrig() ? '1/1' : ratio;
     let slides = (work && work.images || []).map((src, k) => ({ id: ++uid, src, url: src, file: null, blob: null, gif: false, video: !!(work.kinds && work.kinds[k] === 'v') }));
+    const fillAr = s => probeRatio(s.url, s.video).then(r => { s.ar = r; if (isOrig()) drawViewer(); }).catch(() => {});
+    slides.forEach(fillAr);
     const title = document.createElement('input'); title.type = 'text'; title.maxLength = 120; title.value = work ? work.title : '';
     box.append(mkLabel('Título (opcional)', null, title));
     const sel = document.createElement('select');
-    for (const [v, l] of RATIOS) { const o = document.createElement('option'); o.value = v; o.textContent = l; if (v === ratio) o.selected = true; sel.append(o); }
+    for (const [v, l] of [['orig', 'Tamanho original (cada foto como é, sem recorte)'], ...RATIOS]) { const o = document.createElement('option'); o.value = v; o.textContent = l; if (v === ratio) o.selected = true; sel.append(o); }
     if (![...sel.options].some(o => o.value === ratio)) { const o = document.createElement('option'); o.value = ratio; o.textContent = ratio.replace('/', ':'); o.selected = true; sel.prepend(o); }
-    box.append(mkLabel('Formato das fotos do carrossel', 'Todas as fotos usam o mesmo formato (como no Instagram). O mais comum é 4:5 ou quadrado.', sel));
+    box.append(mkLabel('Formato das fotos do carrossel', 'Escolha um formato (todas as fotos recortadas iguais, como no Instagram) ou “Tamanho original”: as fotos entram inteiras, sem recorte, e a capa tem o formato da primeira.', sel));
     const addBtn = mkBtn('+ Adicionar fotos e vídeos do computador', 'primary');
     const libBtn = mkBtn('🗂 Usar fotos ou vídeos já enviados ao site');
     const bar = document.createElement('div'); bar.style.cssText = 'margin-top:14px;display:flex;gap:10px;flex-wrap:wrap'; bar.append(addBtn, libBtn); box.append(bar);
@@ -888,12 +891,13 @@ function carouselEditor(work) {
       list.innerHTML = '';
       slides.forEach((s, i) => {
         const el = document.createElement('div'); el.className = 'slide' + (s.id === selId ? ' sel' : ''); el.draggable = true;
-        const im = document.createElement('div'); im.className = 'im'; im.style.aspectRatio = ratio;
+        const im = document.createElement('div'); im.className = 'im'; im.style.aspectRatio = boxR();
         const img = s.video && !s.file ? Object.assign(document.createElement('video'), { src: showUrl(s) + '#t=0.1', muted: true, preload: 'metadata' }) : s.video ? Object.assign(document.createElement('video'), { src: showUrl(s), muted: true, preload: 'metadata' }) : document.createElement('img'); if (!s.video) img.src = showUrl(s); const num = document.createElement('em'); num.textContent = i + 1; im.append(img, num); if (s.video) { const vb = document.createElement('span'); vb.className = 'vb'; vb.textContent = '▶ vídeo'; im.append(vb); }
+        if (isOrig()) img.style.objectFit = 'contain';
         im.onclick = () => { selId = s.id; draw(); };
         const bt = document.createElement('div'); bt.className = 'bt';
         const l = mkBtn('←', '', () => move(i, -1)), r = mkBtn('→', '', () => move(i, 1)), c = mkBtn('✂', '', () => recrop(s)), x = mkBtn('✕', 'danger', () => { slides.splice(i, 1); if (selId === s.id) selId = null; draw(); });
-        l.disabled = i === 0; r.disabled = i === slides.length - 1; c.title = 'Recortar e reposicionar'; x.title = 'Tirar do carrossel'; if (s.gif || s.video) c.hidden = true;
+        l.disabled = i === 0; r.disabled = i === slides.length - 1; c.title = 'Recortar e reposicionar'; x.title = 'Tirar do carrossel'; if (s.gif || s.video || isOrig()) c.hidden = true;
         bt.append(l, c, r, x); el.append(im, bt);
         el.ondragstart = e => { e.dataTransfer.setData('text/plain', String(i)); el.classList.add('drag'); };
         el.ondragend = () => el.classList.remove('drag');
@@ -911,8 +915,8 @@ function carouselEditor(work) {
       if (!slides.length) return;
       const idx = selId ? Math.max(0, slides.findIndex(s => s.id === selId)) : Math.min(vi, slides.length - 1); vi = idx;
       const lab = document.createElement('div'); lab.className = 'crop-hint'; lab.textContent = 'Prévia: como a pessoa vai ver ao clicar na foto (setinhas para passar)'; lab.style.marginTop = '16px';
-      const v = document.createElement('div'); v.className = 'viewer'; v.style.aspectRatio = ratio; v.style.width = Math.min(300, 260 * Math.max(1, ratioNum(ratio))) + 'px';
-      const cs = slides[idx]; const img = cs.video ? Object.assign(document.createElement('video'), { src: showUrl(cs) + (cs.file ? '' : '#t=0.1'), muted: true, preload: 'metadata' }) : document.createElement('img'); if (!cs.video) img.src = showUrl(cs); v.append(img);
+      const v = document.createElement('div'); v.className = 'viewer'; const vr = isOrig() ? (slides[0].ar || '4/5') : ratio; v.style.aspectRatio = vr; v.style.width = Math.min(300, 260 * Math.max(1, ratioNum(vr))) + 'px';
+      const cs = slides[idx]; const img = cs.video ? Object.assign(document.createElement('video'), { src: showUrl(cs) + (cs.file ? '' : '#t=0.1'), muted: true, preload: 'metadata' }) : document.createElement('img'); if (!cs.video) img.src = showUrl(cs); if (isOrig()) img.style.objectFit = 'contain'; v.append(img);
       if (slides.length > 1) {
         const pv = mkBtn('‹', ''); pv.className = 'nv l'; pv.onclick = () => { selId = slides[(idx - 1 + slides.length) % slides.length].id; draw(); };
         const nx = mkBtn('›', ''); nx.className = 'nv r'; nx.onclick = () => { selId = slides[(idx + 1) % slides.length].id; draw(); };
@@ -927,7 +931,7 @@ function carouselEditor(work) {
       s.blob = r; s.url = URL.createObjectURL(r.blob); s.recrop = false; draw();
     }
     sel.onchange = () => {
-      if (slides.some(s => s.blob || s.src)) toast('Formato mudou: as fotos foram recentralizadas. Use ✂ para ajustar cada uma.', '', 5000);
+      if (sel.value !== 'orig' && slides.some(s => s.blob || s.src)) toast('Formato mudou: as fotos foram recentralizadas. Use ✂ para ajustar cada uma.', '', 5000);
       ratio = sel.value; ratioChanged = true;
       slides.forEach(s => { if (s.blob) { s.blob = null; s.url = s.file ? URL.createObjectURL(s.file) : s.src; } });
       draw();
@@ -936,7 +940,7 @@ function carouselEditor(work) {
       const files = await pickFiles(VIDEO_ACCEPT, true);
       for (const f of files) {
         const isImg = f.type.startsWith('image/');
-        slides.push({ id: ++uid, src: null, file: f, url: URL.createObjectURL(f), blob: null, gif: f.type === 'image/gif', video: !isImg });
+        const ns = { id: ++uid, src: null, file: f, url: URL.createObjectURL(f), blob: null, gif: f.type === 'image/gif', video: !isImg }; slides.push(ns); fillAr(ns);
       }
       draw();
     };
@@ -945,7 +949,8 @@ function carouselEditor(work) {
       const picked = await mediaPicker({ kind: 'any', taken: new Set(slides.map(s => s.src).filter(Boolean)), title: 'Fotos e vídeos já enviados ao site', okLabel: 'Adicionar ao carrossel' }); if (!picked || !picked.length) return;
       for (const m of picked) {
         const s = { id: ++uid, src: m.src, url: m.src, file: null, blob: null, gif: false, recrop: false, video: m.video };
-        if (!m.video) { try { const im = await loadImg(m.src); s.recrop = Math.abs(Math.log((im.naturalWidth / im.naturalHeight) / ratioNum(ratio))) > .03; } catch (e) {} }
+        fillAr(s);
+        if (!m.video && !isOrig()) { try { const im = await loadImg(m.src); s.recrop = Math.abs(Math.log((im.naturalWidth / im.naturalHeight) / ratioNum(ratio))) > .03; } catch (e) {} }
         slides.push(s);
       }
       draw();
@@ -959,17 +964,18 @@ function carouselEditor(work) {
       if (!slides.length) { err.textContent = 'Adicione pelo menos uma foto.'; return; }
       ok.disabled = true; ok.textContent = 'Enviando…';
       try {
-        const images = [], kinds = []; let n = 0; const need = s => s.video ? !!s.file : (s.file || s.blob || s.recrop || (ratioChanged && s.src)); const total = slides.filter(need).length;
+        const images = [], kinds = []; let n = 0; const need = s => s.video ? !!s.file : isOrig() ? !!(s.file || s.blob) : (s.file || s.blob || s.recrop || (ratioChanged && s.src)); const total = slides.filter(need).length;
         for (const s of slides) {
           if (!need(s)) { images.push(s.src); kinds.push(s.video ? 'v' : 'i'); continue; }
           n++; const label = `Enviando ${s.video ? 'vídeo' : 'foto'} ${n} de ${total}`;
           kinds.push(s.video ? 'v' : 'i');
           if (s.video) { const vf = await prepareVideo(s.file); images.push(await sendBlob(vf, vf.name, /\.webm$/i.test(vf.name) ? 'video/webm' : 'video/mp4', label)); continue; }
           if (s.gif && s.file && !s.blob) { images.push(await sendBlob(await gifLoop(s.file), s.file.name, 'image/gif', label)); continue; }
-          const pre = s.blob || await autoCrop(s.file || s.src, ratio);
+          const pre = s.blob || (isOrig() ? await prepareImage(s.file) : await autoCrop(s.file || s.src, ratio));
           images.push(await sendBlob(pre.blob, 'carrossel.jpg', pre.type, label));
         }
-        done({ title: title.value.trim(), ratio, images, kinds });
+        let outRatio = ratio; if (isOrig()) outRatio = await probeRatio(slides[0].url, slides[0].video).catch(() => '4/5');
+        done({ title: title.value.trim(), ratio: outRatio, fit: isOrig(), images, kinds });
       } catch (ex) { err.textContent = ex.message; ok.disabled = false; ok.textContent = 'Salvar carrossel'; }
     };
     draw();
@@ -1223,7 +1229,7 @@ function aboutEditor(current) {
     const setPhoto = r => { file = new File([r.blob], 'sobre-mim.jpg', { type: r.type }); d.photo = URL.createObjectURL(r.blob); if (d.shape !== 'round' && r.ratio) { d.ratio = r.ratio; ratioSel.value = r.ratio; } syncPhoto(); redraw(); };
     pick.onclick = async () => { const [f] = await pickFiles('image/*', false); if (!f) return; try { const r = await cropFile(f, { ...cropOpts(), kind: 'tile', title: 'Recortar a foto do Sobre mim' }); if (r) setPhoto(r); } catch (e) { toast(e.message, 'bad'); } };
     const libp = mkBtn('🗂 Já enviadas');
-    libp.onclick = async () => { const [m] = (await mediaPicker({ kind: 'image', single: true, title: 'Fotos que já estão no site', okLabel: 'Usar esta foto' })) || []; if (!m) return; file = null; d.photo = m.src; syncPhoto(); redraw(); };
+    libp.onclick = async () => { const [m] = (await mediaPicker({ kind: 'image', single: true, title: 'Fotos que já estão no site', okLabel: 'Usar esta foto' })) || []; if (!m) return; file = null; d.photo = m.src; if (d.shape !== 'round') { try { const r = await probeRatio(m.src, false); d.ratio = r; if (![...ratioSel.options].some(o => o.value === r)) { const o = document.createElement('option'); o.value = r; o.textContent = 'Original (' + r.replace('/', ':') + ')'; ratioSel.prepend(o); } ratioSel.value = r; } catch (e) {} } syncPhoto(); redraw(); };
     adj.onclick = async () => { const r = await cropDialog({ source: d.photo, ...cropOpts(), kind: 'tile', title: 'Ajustar o recorte' }); if (r) setPhoto(r); };
     rmv.onclick = () => { d.photo = ''; file = null; syncPhoto(); redraw(); };
     ph.append(pimg, pick, libp, adj, rmv); g2.append(ph);
@@ -1332,9 +1338,10 @@ const infoFields = (it, top) => [
   ...(top ? [{ key: 'cover', label: 'Foto de capa do card (opcional)', type: 'image', value: it.cover || '' }] : [])
 ];
 async function applyCover(it, v) {
-  if (v.remove) { const old = mediaOf(it.cover); delete it.cover; return old; }
-  if (v.file) { const up = await upload(v.file); const old = mediaOf(it.cover); it.cover = up.src; return old; }
-  if (v.src) { const old = mediaOf(it.cover); it.cover = v.src; return old; }
+  const wide = r => { try { const [a, b] = r.split('/').map(Number); return Math.abs(Math.log((a / b) / 1.6)) > .03; } catch (e) { return false; } };
+  if (v.remove) { const old = mediaOf(it.cover); delete it.cover; delete it.cfit; return old; }
+  if (v.file) { const up = await upload(v.file, v.orig ? { blob: v.file, type: v.file.type, ratio: v.ratio } : undefined); const old = mediaOf(it.cover); it.cover = up.src; if (v.orig && wide(up.r || v.ratio || '16/10')) it.cfit = 'contain'; else delete it.cfit; return old; }
+  if (v.src) { const old = mediaOf(it.cover); it.cover = v.src; let r = '16/10'; try { r = await probeRatio(v.src, false); } catch (e) {} if (wide(r)) it.cfit = 'contain'; else delete it.cfit; return old; }
   return [];
 }
 
@@ -1422,7 +1429,7 @@ const actions = {
   async 'add-carousel'(id, _i, _d, g) {
     const it = findItem(id); if (!it) return;
     const r = await carouselEditor(null); if (!r) return;
-    (it.works = it.works || []).push({ t: 'carousel', title: r.title, r: r.ratio, images: r.images, ...(r.kinds.includes('v') ? { kinds: r.kinds } : {}), ...(g ? { g } : {}) });
+    (it.works = it.works || []).push({ t: 'carousel', title: r.title, r: r.ratio, images: r.images, ...(r.fit ? { fit: 'contain' } : {}), ...(r.kinds.includes('v') ? { kinds: r.kinds } : {}), ...(g ? { g } : {}) });
     PF.refresh(); await save();
   },
   async 'pick-poster'(id, i) {
@@ -1467,7 +1474,7 @@ const actions = {
       { key: 'tabTitle', label: 'Título da aba do navegador', hint: 'É o nome que aparece na abinha e no Google.', value: st.tabTitle, max: 80 },
       { key: 'bg', label: 'Imagem de fundo do site', hint: 'Sem escolher nada, usa a foto padrão.', type: 'image', value: st.bg || '', crop: { ratio: '16/9', ratios: [['16/9', 'Computador (16:9)'], ['9/16', 'Celular (9:16)'], ['4/3', '4:3'], ['1/1', 'Quadrado']], kind: 'bg', title: 'Recortar imagem de fundo' } },
       { key: 'ogImage', label: 'Imagem de pré-visualização do link', hint: 'Foto que aparece quando o link do site é compartilhado (WhatsApp, Instagram, LinkedIn…). Sem escolher nada, usa a foto padrão. Redes podem demorar a atualizar o cache.', type: 'image', value: st.ogImage || '', crop: { ratio: '191/100', ratios: [['191/100', 'Link (1.91:1)'], ['1/1', 'Quadrado'], ['16/9', '16:9']], kind: 'card', title: 'Recortar imagem de pré-visualização' } },
-      { key: 'favicon', label: 'Ícone da aba do navegador', hint: 'Imagem quadrada (de preferência com fundo simples). Sem escolher nada, usa o ícone padrão. O navegador pode demorar a atualizar.', type: 'image', value: st.favicon || '', crop: { ratio: '1/1', fixed: true, kind: 'card', title: 'Recortar ícone da aba' } }] }); if (!v) return;
+      { key: 'favicon', label: 'Ícone da aba do navegador', hint: 'Imagem quadrada (de preferência com fundo simples). Sem escolher nada, usa o ícone padrão. O navegador pode demorar a atualizar.', type: 'image', value: st.favicon || '', crop: { ratio: '1/1', fixed: true, skip: true, kind: 'card', title: 'Recortar ícone da aba' } }] }); if (!v) return;
     const next = { bg: st.bg || '', ogImage: st.ogImage || '', favicon: st.favicon || '', heroA: v.heroA, heroB: v.heroB, heroC: v.heroC, tabTitle: v.tabTitle, theme: st.theme || {}, about: st.about };
     const old = [];
     try {
@@ -1529,13 +1536,15 @@ const actions = {
     if (w.t === 'carousel') {
       const r = await carouselEditor(w); if (!r) return;
       const old = (w.images || []).filter(u => !r.images.includes(u)).flatMap(mediaOf);
-      w.title = r.title; w.r = r.ratio; w.images = r.images; if (r.kinds.includes('v')) w.kinds = r.kinds; else delete w.kinds;
+      w.title = r.title; w.r = r.ratio; w.images = r.images; if (r.fit) w.fit = 'contain'; else delete w.fit; if (r.kinds.includes('v')) w.kinds = r.kinds; else delete w.kinds;
       PF.refresh(); await save(); dropMedia(old); return;
     }
     const f = [{ key: 'title', label: 'Título (opcional)', value: w.title, max: 120 }, { key: 'r', label: 'Formato do quadro', type: 'select', options: ratioOpts(w.r), value: w.r }];
+    if (w.src && !w.canva) f.push({ key: 'orig', label: 'Tamanho', type: 'select', options: [['', 'Usar o formato do quadro acima'], ['1', 'Tamanho original do arquivo (sem recorte)']], value: '' });
     if (w.canva) f.splice(1, 0, { key: 'url', label: 'Link do Canva', type: 'url', value: w.canva, required: true });
     const v = await modal({ title: 'Editar trabalho', fields: f }); if (!v) return;
     w.title = v.title; w.r = v.r; if (w.canva && /^https:\/\//.test(v.url)) w.canva = v.url;
+    if (v.orig === '1' && w.src) { try { w.r = await probeRatio(w.src, w.t === 'video'); if (w.t !== 'video') w.fit = 'contain'; } catch (e) { toast('Não consegui ler o tamanho do arquivo.', 'bad', 4000); } }
     PF.refresh(); await save();
   },
   async 'replace-work'(id, i) {
